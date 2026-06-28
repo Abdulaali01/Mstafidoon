@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مطابقة أسماء المستفيدين</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+
+<style>
+body{font-family:tahoma;background:#f4f6f8;padding:15px}
+.box{max-width:1400px;margin:auto;background:#fff;padding:20px;border-radius:15px;box-shadow:0 0 10px #ccc}
+h2{text-align:center}
+.info{background:#eef7ee;padding:10px;border-radius:8px;margin-bottom:15px;line-height:1.8}
+input[type=file]{width:100%;padding:12px;margin:8px 0;border:1px solid #ccc;border-radius:8px}
+button{width:100%;padding:12px;margin-top:8px;border:none;border-radius:8px;background:#166534;color:white;font-size:16px;font-weight:bold;cursor:pointer}
+button:hover{background:#14532d}
+button.secondary{background:#2563eb}
+button.danger{background:#dc2626}
+
+table{width:100%;border-collapse:collapse;margin-top:20px;font-size:13px}
+th,td{border:2px solid #000;padding:8px;text-align:center;vertical-align:middle}
+th{background:#166534;color:white;font-weight:bold;font-size:14px}
+
+/* اسم المستفيد - حالة جديد */
+.name-green{background:#d1fae5;font-weight:bold;font-size:14px}
+/* اسم المستفيد - حالة غير جديد */
+.name-orange{background:#ffe0b2;font-weight:bold;font-size:14px}
+
+/* علامة المتكرر - فقط للطباعة */
+@media screen {
+  .dup-mark{display:none}
+}
+
+.cell-green{background:#d1fae5}
+.cell-red{background:#ffb3b3}
+.cell-blue{background:#b3d9ff}
+.cell-orange{background:#ffe0b2}
+
+@media print{
+  @page{size:A4 landscape;margin:8mm}
+  *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;color-adjust:exact!important}
+  body{background:white;padding:0;margin:0}
+  .box{box-shadow:none;border-radius:0;padding:5px;max-width:100%}
+  .no-print{display:none!important}
+  table{width:100%!important;margin-top:5px!important;font-size:10px!important}
+  th,td{border:2px solid #000!important;padding:5px!important;page-break-inside:avoid!important}
+  th{background:#166534!important;color:white!important}
+  thead{display:table-header-group!important}
+  tr{page-break-inside:avoid!important}
+  
+  /* ألوان الخلايا */
+  .name-green{background:#d1fae5!important}
+  .name-orange{background:#ffe0b2!important}
+  .cell-green{background:#d1fae5!important}
+  .cell-red{background:#ffb3b3!important}
+  .cell-blue{background:#b3d9ff!important}
+  .cell-orange{background:#ffe0b2!important}
+  
+  /* علامة المتكرر تظهر فقط في الطباعة */
+  .dup-mark{
+    display:inline!important;
+    background:#dc2626!important;
+    color:white!important;
+    font-size:9px!important;
+    padding:1px 4px!important;
+    border-radius:3px!important;
+    margin-right:4px!important;
+    font-weight:bold!important;
+    -webkit-print-color-adjust:exact!important;
+  }
+  
+  /* اسم المتكرر - إطار وخط عريض إضافي */
+  td.name-green.dup-name,
+  td.name-orange.dup-name{
+    border:3px solid #dc2626!important;
+    font-weight:bold!important;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<div class="box">
+<h2>مطابقة أسماء المستفيدين</h2>
+
+<div class="info no-print">
+الجدول الأول: اسم المستفيد في العمود C<br>
+الجدول الثاني: اسم المستفيد في العمود H، رقم الطلب في A، حالة الطلب في F، وصف الطلب في M<br>
+الجدول الثالث: رقم البلاغ في العمود 1 (A)، حالة البلاغ في العمود 22 (W)، الوصف في العمود 42 (AP)، رقم الهوية في العمود 30 (AD)، اسم المبلغ في العمود 29 (AC)<br>
+الألوان: جديد أخضر — مرفوض أحمر — مستقبلي أزرق — مغلق برتقالي
+</div>
+
+<div class="no-print">
+  <label>ارفق الجدول الأول</label>
+  <input type="file" id="file1" accept=".xlsx,.xls">
+  <label>ارفق الجدول الثاني</label>
+  <input type="file" id="file2" accept=".xlsx,.xls">
+  <label>ارفق الجدول الثالث (اختياري)</label>
+  <input type="file" id="file3" accept=".xlsx,.xls">
+  <button onclick="loadFiles()">حفظ الجداول</button>
+  <button onclick="compareData()" class="secondary">تنفيذ التصفية</button>
+  <button onclick="exportExcel()" class="secondary">تصدير Excel</button>
+  <button onclick="window.print()" class="danger">طباعة</button>
+</div>
+
+<div id="result"></div>
+</div>
+
+<script>
+let data1=[],data2=[],data3=[],finalData=[],filesLoaded=false;
+
+function readExcel(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=function(e){
+      try{
+        const data=new Uint8Array(e.target.result);
+        const workbook=XLSX.read(data,{type:"array"});
+        const sheet=workbook.Sheets[workbook.SheetNames[0]];
+        const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:""});
+        resolve(rows);
+      }catch(err){reject(err)}
+    };
+    reader.onerror=reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+async function loadFiles(){
+  const file1=document.getElementById("file1").files[0];
+  const file2=document.getElementById("file2").files[0];
+  const file3=document.getElementById("file3").files[0];
+  if(!file1||!file2){alert("ارفق الجدول الأول والثاني");return}
+  try{
+    data1=await readExcel(file1);
+    data2=await readExcel(file2);
+    data3=file3?await readExcel(file3):[];
+    filesLoaded=true;
+    alert("تم الحفظ\nالأول: "+(data1.length-1)+" صف\nالثاني: "+(data2.length-1)+" صف"+(file3?"\nالثالث: "+(data3.length-1)+" صف":""));
+  }catch(error){alert("خطأ في القراءة");filesLoaded=false}
+}
+
+function cleanName(txt){return String(txt||"").trim().replace(/\s+/g," ").toUpperCase()}
+function cleanId(txt){return String(txt||"").trim().replace(/\s+/g,"").replace(/^0+/,"")}
+
+function getStatus(text){
+  text=String(text||"").trim();
+  if(text.includes("مرفوض"))return"مرفوض";
+  if(text.includes("مغلق"))return"مغلق";
+  if(text.includes("مشروع مستقبلي")||text.includes("المشروع المستقبلي")||text.includes("دراسة مستقبلية")||text.includes("دراسات مستقبلية"))return"مستقبلي";
+  return"جديد";
+}
+
+function getCellClass(status){
+  if(status==="مرفوض")return"cell-red";
+  if(status==="مغلق")return"cell-orange";
+  if(status==="مستقبلي")return"cell-blue";
+  return"cell-green";
+}
+
+function getExcelFill(status){
+  if(status==="مرفوض")return"FFFFB3B3";
+  if(status==="مغلق")return"FFFFE0B2";
+  if(status==="مستقبلي")return"FFB3D9FF";
+  return"FFD1FAE5";
+}
+
+function extractDesc(text){
+  text=String(text||"").trim();
+  ["جديد","مرفوض","مغلق","مشروع مستقبلي/تحت الدراسة","مشروع مستقبلي","المشروع المستقبلي","دراسة مستقبلية","دراسات مستقبلية"].forEach(prefix=>{
+    if(text.startsWith(prefix+" - "))text=text.replace(prefix+" - ","");
+  });
+  return text;
+}
+
+function compareData(){
+  if(!filesLoaded||data1.length===0||data2.length===0){alert("احفظ الجداول أولاً");return}
+
+  finalData=[];
+  const uniqueNames=[...new Set(data1.slice(1).map(r=>cleanName(r[2])).filter(x=>x!==""))];
+
+  uniqueNames.forEach(name=>{
+    const matches=data2.slice(1).filter(r=>cleanName(r[7])===name);
+    if(matches.length>0){
+      matches.forEach(m=>{
+        const status=String(m[5]||"").trim();
+        const desc=String(m[12]||"").trim();
+        const reqNum=String(m[0]||"").trim();
+
+        let idNum="";
+        for(let i=0;i<m.length;i++){
+          let val=String(m[i]||"").trim();
+          if(val&&/^\d{10}$/.test(val.replace(/\s/g,""))){idNum=cleanId(val);break}
+        }
+
+        let merged="";
+        if(status&&desc)merged=status+" - "+desc;
+        else if(status)merged=status;
+        else if(desc)merged=desc;
+
+        const statusValue=getStatus(merged);
+
+        let sysMatches=[];
+        if(data3.length>1&&idNum){
+          sysMatches=data3.slice(1).filter(r3=>{
+            const r3Id=String(r3[29]||"").trim();
+            return cleanId(r3Id)===idNum;
+          });
+        }
+        if(sysMatches.length===0)sysMatches=[{}];
+
+        sysMatches.forEach(sm=>{
+          finalData.push({
+            name:name,
+            status:statusValue,
+            reqNum:reqNum,
+            desc:extractDesc(merged),
+            sysReqNum:sm[0]!==undefined?String(sm[0]||"").trim():"",
+            sysStatus:sm[21]!==undefined?String(sm[21]||"").trim():"",
+            sysDesc:sm[41]!==undefined?String(sm[41]||"").trim():"",
+            reporter:sm[28]!==undefined?String(sm[28]||"").trim():""
+          });
+        });
+      });
+    }
+  });
+
+  finalData.sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  showTable();
+}
+
+function showTable(){
+  if(finalData.length===0){document.getElementById("result").innerHTML="<h3>لا توجد نتائج</h3>";return}
+
+  // عدد مرات تكرار كل اسم
+  let nameCounts={};
+  finalData.forEach(item=>{nameCounts[item.name]=(nameCounts[item.name]||0)+1});
+
+  let html='<table><thead><tr><th>اسم المستفيد</th><th>حالة الطلب</th><th>رقم الطلب</th><th>وصف الطلب</th><th>رقم البلاغ</th><th>حالة البلاغ</th><th>الوصف</th><th>اسم المبلغ</th></tr></thead><tbody>';
+
+  finalData.forEach(item=>{
+    const isDup=nameCounts[item.name]>1;
+    const nameClass=item.status==="جديد"?"name-green":"name-orange";
+    const cellClass=getCellClass(item.status);
+    
+    // إضافة كلاس dup-name للمتكرر
+    const dupClass=isDup?" dup-name":"";
+    
+    // علامة المتكرر (تظهر فقط في الطباعة)
+    const dupMark=isDup?'<span class="dup-mark">متكرر</span>':'';
+
+    html+='<tr>';
+    html+='<td class="'+nameClass+dupClass+'">'+dupMark+(item.name||"")+'</td>';
+    html+='<td class="'+cellClass+'" style="font-weight:bold">'+(item.status||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.reqNum||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.desc||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.sysReqNum||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.sysStatus||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.sysDesc||"")+'</td>';
+    html+='<td style="font-weight:bold">'+(item.reporter||"")+'</td>';
+    html+='</tr>';
+  });
+
+  html+='</tbody></table>';
+  
+  // ملخص
+  let dupCount=Object.values(nameCounts).filter(c=>c>1).length;
+  html+='<div style="text-align:center;margin-top:15px;font-weight:bold;color:#166534;">';
+  html+='إجمالي: '+finalData.length+' سجل | فريد: '+Object.keys(nameCounts).length+' | متكرر: '+dupCount;
+  html+='</div>';
+  
+  document.getElementById("result").innerHTML=html;
+}
+
+function printTable(){
+  if(finalData.length===0){alert("لا توجد نتائج");return}
+  window.print();
+}
+
+async function exportExcel(){
+  if(finalData.length===0){alert("لا توجد نتائج");return}
+
+  let nameCounts={};
+  finalData.forEach(item=>{nameCounts[item.name]=(nameCounts[item.name]||0)+1});
+
+  const workbook=new ExcelJS.Workbook();
+  const worksheet=workbook.addWorksheet("النتائج");
+  worksheet.addRow(["اسم المستفيد","حالة الطلب","رقم الطلب","وصف الطلب","رقم البلاغ","حالة البلاغ","الوصف","اسم المبلغ","متكرر؟"]);
+
+  finalData.forEach(item=>{
+    const isDup=nameCounts[item.name]>1;
+    worksheet.addRow([item.name,item.status,item.reqNum,item.desc,item.sysReqNum,item.sysStatus,item.sysDesc,item.reporter,isDup?"نعم":"لا"]);
+  });
+
+  worksheet.views=[{rightToLeft:true}];
+  worksheet.columns.forEach((col,i)=>col.width=i===0?18:i===3||i===6?22:i===8?10:11);
+
+  worksheet.eachRow((row,rowNumber)=>{
+    row.height=45;
+    row.eachCell((cell,colNumber)=>{
+      cell.border={top:{style:"thin",color:{argb:"FF000000"}},left:{style:"thin",color:{argb:"FF000000"}},bottom:{style:"thin",color:{argb:"FF000000"}},right:{style:"thin",color:{argb:"FF000000"}}};
+      cell.alignment={vertical:"middle",horizontal:"center",wrapText:true};
+
+      if(rowNumber===1){
+        cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF166534"}};
+        cell.font={bold:true,color:{argb:"FFFFFFFF"}};
+      }else if(colNumber===1){
+        const status=row.getCell(2).value||"";
+        cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:status==="جديد"?"FFD1FAE5":"FFFFE0B2"}};
+        cell.font={bold:true,color:{argb:"FF000000"}};
+      }else if(colNumber===2){
+        cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:getExcelFill(cell.value)}};
+        cell.font={bold:true,color:{argb:"FF000000"}};
+      }else if(colNumber===9){
+        // عمود المتكرر
+        cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:cell.value==="نعم"?"FFFFB3B3":"FFFFFFFF"}};
+        cell.font={bold:true,color:{argb:"FF000000"}};
+      }else{
+        cell.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFFFFFFF"}};
+        cell.font={bold:true,color:{argb:"FF000000"}};
+      }
+    });
+  });
+
+  const buffer=await workbook.xlsx.writeBuffer();
+  saveAs(new Blob([buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),"نتائج_المستفيدين.xlsx");
+}
+</script>
+
+</body>
+</html>
